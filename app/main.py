@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
@@ -37,7 +38,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="Multi-Coin Paper Trader",
-    version="0.4.0",
+    version="0.5.0",
     docs_url="/api/docs",
     redoc_url=None,
     lifespan=lifespan,
@@ -47,6 +48,11 @@ app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 class BacktestRequest(BaseModel):
     bars: int | None = Field(default=None, ge=100, le=1_440)
+
+
+class WhatIfRequest(BaseModel):
+    start: date
+    amount: float = Field(ge=30, le=1_000_000)
 
 
 @app.middleware("http")
@@ -117,6 +123,20 @@ async def run_backtest(request: BacktestRequest) -> dict:
         return await asyncio.to_thread(backtester.run, request.bars)
     except MarketDataError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/api/whatif")
+async def run_what_if(request: WhatIfRequest) -> dict:
+    if request.start >= date.today():
+        raise HTTPException(status_code=400, detail="I need a start date in the past.")
+    try:
+        return await asyncio.to_thread(backtester.what_if, request.start, request.amount)
+    except MarketDataError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 

@@ -2,7 +2,7 @@
 
 [![CI and container image](https://github.com/2CrAzYTV/multi-coin-paper-daytrader/actions/workflows/container-image.yml/badge.svg)](https://github.com/2CrAzYTV/multi-coin-paper-daytrader/actions/workflows/container-image.yml)
 
-Public beta `v0.4.0` of a **paper-only** crypto trend-following simulator for Unraid and Docker. It simulates one realistic Bitpanda Fusion **spot** account (long only, no leverage, real fees, order-book prices), uses €1,000 virtual starting capital by default and cannot place real-money orders.
+Public beta `v0.5.0` of a **paper-only** crypto trend-following simulator for Unraid and Docker. It simulates one realistic Bitpanda Fusion **spot** account (long only, no leverage, real fees, order-book prices), uses €1,000 virtual starting capital by default and cannot place real-money orders.
 
 > The repository and image keep the historic name `multi-coin-paper-daytrader`. Since v0.3.0 the simulator no longer day-trades - see [Why not intraday](#why-not-intraday).
 
