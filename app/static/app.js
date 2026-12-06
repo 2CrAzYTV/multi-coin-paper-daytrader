@@ -4,12 +4,36 @@ const state = {
   config: null,
   status: null,
   backtest: null,
+  whatif: null,
   language: "en",
 };
 
 const translations = {
   en: {
     pageTitle: "Multi-Coin Paper Trader",
+    whatifKicker: "What if",
+    whatifTitle: "What would my money be worth today?",
+    whatifCopy: "I replay my automatic buy and sell reactions from your start date with real daily prices, fees and tax, and compare them with simply holding.",
+    whatifAmount: "Amount (EUR)",
+    whatifStart: "Start date",
+    whatifRun: "Calculate",
+    whatifRunning: "I am calculating …",
+    whatifReactions: "My automatic reactions",
+    whatifDate: "Date",
+    whatifAction: "Reaction",
+    whatifPrice: "Price",
+    whatifBuy: "Buy",
+    whatifSell: "Sell",
+    whatifOpen: "Still held (valued today)",
+    whatifNone: "I would not have traded at all in this period - your money would have stayed in cash.",
+    whatifPeriod: "{from} to {to} · {days} days · {amount} start · fee {fee} per order",
+    whatifBot: "With my automatic reactions",
+    whatifHold: "Bought on day 1 and held",
+    whatifToday: "Worth today",
+    whatifGain: "Profit / loss",
+    whatifChartTitle: "What-if equity",
+    whatifEarliest: "My price history starts too late for this date. The earliest start date is {date}.",
+    whatifDone: "I completed the calculation.",
     edition: "Paper · Unraid Edition",
     paperOnly: "PAPER ONLY",
     language: "Language",
@@ -136,6 +160,29 @@ const translations = {
   },
   de: {
     pageTitle: "Multi-Coin Paper-Trader",
+    whatifKicker: "Was wäre wenn",
+    whatifTitle: "Was wäre aus meinem Geld geworden?",
+    whatifCopy: "Ich spiele meine automatischen Käufe und Verkäufe ab deinem Startdatum mit echten Tageskursen, Gebühren und Steuer durch und vergleiche das mit einfachem Halten.",
+    whatifAmount: "Betrag (EUR)",
+    whatifStart: "Startdatum",
+    whatifRun: "Berechnen",
+    whatifRunning: "Ich rechne …",
+    whatifReactions: "Meine automatischen Reaktionen",
+    whatifDate: "Datum",
+    whatifAction: "Reaktion",
+    whatifPrice: "Kurs",
+    whatifBuy: "Kauf",
+    whatifSell: "Verkauf",
+    whatifOpen: "Noch gehalten (heutiger Wert)",
+    whatifNone: "Ich hätte in diesem Zeitraum gar nicht gehandelt – dein Geld wäre komplett als Guthaben liegen geblieben.",
+    whatifPeriod: "{from} bis {to} · {days} Tage · Start mit {amount} · Gebühr {fee} je Order",
+    whatifBot: "Mit meinen automatischen Reaktionen",
+    whatifHold: "Am ersten Tag gekauft und gehalten",
+    whatifToday: "Wert heute",
+    whatifGain: "Gewinn / Verlust",
+    whatifChartTitle: "Was-wäre-wenn-Verlauf",
+    whatifEarliest: "Meine Kurshistorie reicht für dieses Datum nicht. Frühestes Startdatum ist der {date}.",
+    whatifDone: "Ich habe die Berechnung abgeschlossen.",
     edition: "Paper · Unraid-Ausgabe",
     paperOnly: "NUR PAPER",
     language: "Sprache",
@@ -594,6 +641,67 @@ function renderBacktest() {
   drawChart(series);
 }
 
+function renderWhatIf() {
+  const result = state.whatif;
+  if (!result || result.status !== "ok") return;
+  document.getElementById("whatifResult").hidden = false;
+  document.getElementById("whatifPeriod").textContent = t("whatifPeriod", {
+    from: formatDate(result.from), to: formatDate(result.to), days: result.days,
+    amount: euro.format(result.amount), fee: percent.format(result.fee_rate),
+  });
+  const cards = [
+    { item: result.strategy, label: t("whatifBot") },
+    { item: result.benchmark, label: t("whatifHold") },
+  ];
+  document.getElementById("whatifGrid").innerHTML = cards.map(({ item, label }) => {
+    const gain = item.final_equity - result.amount;
+    const cls = gain >= 0 ? "positive" : "negative";
+    return "<article class=\"backtest-card\" style=\"border-top:2px solid " + escapeHtml(item.color) + "\">" +
+      "<span>" + escapeHtml(label) + "</span><strong>" + escapeHtml(euro.format(item.final_equity)) + "</strong>" +
+      "<div class=\"mini-stats\">" +
+        "<div><span>" + escapeHtml(t("whatifGain")) + "</span><b class=\"" + cls + "\">" + escapeHtml(signedEuro(gain)) + " · " + escapeHtml(number.format(item.total_return_pct)) + " %</b></div>" +
+        "<div><span>" + escapeHtml(t("maxDrawdown")) + "</span><b class=\"negative\">" + escapeHtml(number.format(item.max_drawdown_pct)) + " %</b></div>" +
+        "<div><span>" + escapeHtml(t("feesPaid")) + "</span><b>" + escapeHtml(euro.format(item.fees_paid)) + "</b></div>" +
+        "<div><span>" + escapeHtml(t("taxesPaid")) + "</span><b>" + escapeHtml(euro.format(item.taxes_paid)) + "</b></div>" +
+        "<div><span>" + escapeHtml(t("timeInvested")) + "</span><b>" + escapeHtml(number.format(item.time_invested_pct)) + " %</b></div>" +
+      "</div></article>";
+  }).join("");
+  const journal = result.strategy.journal || [];
+  const actionLabel = { buy: t("whatifBuy"), sell: t("whatifSell"), open: t("whatifOpen") };
+  document.getElementById("whatifRows").innerHTML = journal.length ? journal.map((row) => {
+    const hasPnl = row.pnl != null;
+    const cls = !hasPnl ? "" : row.pnl >= 0 ? "positive" : "negative";
+    const pnl = hasPnl
+      ? escapeHtml(signedEuro(row.pnl) + " · " + number.format(row.pnl_pct) + " %") +
+        "<br /><small class=\"muted\">" + escapeHtml(t("heldDays", { days: row.held_days })) + " · " + escapeHtml(row.taxable ? t("taxable") : t("taxFree")) + "</small>"
+      : "–";
+    return "<tr><td>" + escapeHtml(formatDate(row.date)) + "</td><td>" + escapeHtml(row.pair) +
+      "</td><td class=\"" + (row.action === "buy" ? "positive" : row.action === "sell" ? "negative" : "muted") + "\">" + escapeHtml(actionLabel[row.action] || row.action) +
+      "</td><td>" + escapeHtml(formatMarketPrice(row.price)) + "</td><td>" + escapeHtml(euro.format(row.value)) +
+      "</td><td class=\"" + cls + "\">" + pnl + "</td></tr>";
+  }).join("") : "<tr><td colspan=\"6\" class=\"muted\">" + escapeHtml(t("whatifNone")) + "</td></tr>";
+  document.getElementById("chartTitle").textContent = t("whatifChartTitle");
+  drawChart(cards.map(({ item, label }) => ({ label, color: item.color, points: item.curve })));
+}
+
+function initWhatIfForm() {
+  const start = document.getElementById("whatifStart");
+  const today = new Date();
+  const isoDay = (d) => d.toISOString().slice(0, 10);
+  const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
+  const earliest = new Date(today); earliest.setDate(today.getDate() - 1380);
+  const yearAgo = new Date(today); yearAgo.setFullYear(today.getFullYear() - 1);
+  start.max = isoDay(yesterday);
+  start.min = isoDay(earliest);
+  if (!start.value) start.value = isoDay(yearAgo);
+}
+
+function translateWhatIfError(message) {
+  const match = String(message || "").match(/^EARLIEST:(\d{4}-\d{2}-\d{2})$/);
+  if (match) return t("whatifEarliest", { date: formatDate(match[1]) });
+  return translateRuntimeText(message);
+}
+
 function drawChart(series) {
   const svg = document.getElementById("equityChart");
   const empty = document.getElementById("chartEmpty");
@@ -657,7 +765,8 @@ function renderAll() {
   renderTrades();
   renderEvents();
   if (state.backtest) renderBacktest();
-  else renderPaperChart();
+  else if (!state.whatif) renderPaperChart();
+  if (state.whatif) renderWhatIf();
 }
 
 async function refreshStatus() {
@@ -667,7 +776,7 @@ async function refreshStatus() {
   renderPositions();
   renderTrades();
   renderEvents();
-  if (!state.backtest) renderPaperChart();
+  if (!state.backtest && !state.whatif) renderPaperChart();
 }
 
 async function initialize() {
@@ -716,10 +825,36 @@ document.getElementById("backtestButton").addEventListener("click", async (event
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ bars: Math.min(1440, state.config.backtest_bars) }),
     });
+    state.whatif = null;
+    document.getElementById("whatifResult").hidden = true;
     renderBacktest();
     toast(t("backtestDone"));
   } catch (error) {
     toast(translateRuntimeText(error.message), true);
+  } finally {
+    setBusy(button, false);
+  }
+});
+
+document.getElementById("whatifForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = document.getElementById("whatifButton");
+  setBusy(button, true, "whatifRunning");
+  try {
+    state.whatif = await requestJson("/api/whatif", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        start: document.getElementById("whatifStart").value,
+        amount: Number(document.getElementById("whatifAmount").value),
+      }),
+    });
+    state.backtest = null;
+    document.getElementById("backtestSection").hidden = true;
+    renderWhatIf();
+    toast(t("whatifDone"));
+  } catch (error) {
+    toast(translateWhatIfError(error.message), true);
   } finally {
     setBusy(button, false);
   }
@@ -739,5 +874,6 @@ document.getElementById("resetButton").addEventListener("click", async () => {
 });
 
 setLanguage(getStoredLanguage() || "en", { persist: false, render: false });
+initWhatIfForm();
 initialize();
 window.setInterval(() => refreshStatus().catch(() => {}), 30_000);

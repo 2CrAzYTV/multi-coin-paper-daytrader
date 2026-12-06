@@ -93,3 +93,43 @@ class SimulationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WhatIfTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.settings = Settings(data_source="demo", data_dir=Path(self.temp_dir.name), starting_capital=100)
+        self.settings.validate()
+        self.backtester = Backtester(self.settings, MarketData(self.settings))
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_what_if_uses_my_amount_and_start_date(self):
+        from datetime import date, timedelta
+        start = date.today() - timedelta(days=700)
+        result = self.backtester.what_if(start, 500.0)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["amount"], 500.0)
+        self.assertGreaterEqual(result["from"][:10], start.isoformat())
+        self.assertAlmostEqual(result["strategy"]["curve"][0]["equity"], 500.0, delta=500 * 0.01)
+        self.assertAlmostEqual(result["benchmark"]["curve"][0]["equity"], 500.0, delta=500 * 0.01)
+        journal = result["strategy"]["journal"]
+        self.assertTrue(journal)
+        buys = [row for row in journal if row["action"] == "buy"]
+        exits = [row for row in journal if row["action"] in {"sell", "open"}]
+        self.assertEqual(len(buys), len(exits))
+        for row in exits:
+            self.assertIn("pnl", row)
+        dates = [row["date"] for row in journal]
+        self.assertEqual(dates, sorted(dates))
+
+    def test_what_if_rejects_start_before_warm_up(self):
+        from datetime import date, timedelta
+        with self.assertRaises(ValueError) as caught:
+            self.backtester.what_if(date.today() - timedelta(days=1_439), 100.0)
+        self.assertTrue(str(caught.exception).startswith("EARLIEST:"))
+
+    def test_backtest_still_uses_configured_capital(self):
+        result = self.backtester.run(1_440)
+        self.assertEqual(result["strategies"][0]["curve"][0]["equity"], 100.0)

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### v0.5.0 - What would my money be worth?
+
+- New dashboard section: enter an amount and a start date, and I replay my
+  automatic buy and sell reactions from that day with real daily candles,
+  fees, slippage and the tax model. I show the value today, every reaction
+  (buy, sell, still held) with its result, and the comparison with buying on
+  day 1 and holding. Channels are warmed up on the history before the start
+  date, so I react from the first day.
+- `POST /api/whatif` (`start`, `amount`); history is cached for 10 minutes.
+
 ### v0.4.0 - German crypto tax model
 
 - I model § 23 EStG for the paper account and the backtest: sales within one

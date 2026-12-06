@@ -188,3 +188,9 @@ th, td { padding: 11px 9px; border-bottom: 1px solid var(--line); }
   .danger-zone { align-items: stretch; flex-direction: column; }
   .danger-zone .button { width: 100%; }
 }
+
+.whatif-panel { margin-top: 24px; }
+.whatif-form { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; margin: 14px 0 18px; }
+.whatif-form label { display: grid; gap: 6px; font-size: 0.85rem; color: var(--muted, #9aa3b5); }
+.whatif-form input { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14); border-radius: 10px; color: inherit; padding: 9px 12px; font: inherit; min-width: 160px; color-scheme: dark; }
+.whatif-panel h3 { margin: 20px 0 10px; font-size: 1rem; }

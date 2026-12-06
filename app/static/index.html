@@ -94,6 +94,29 @@
         <div id="portfolioGrid" class="portfolio-grid single"></div>
       </section>
 
+      <section class="panel whatif-panel" id="whatifPanel">
+        <div class="section-heading">
+          <div><p class="section-kicker" data-i18n="whatifKicker">What if</p><h2 data-i18n="whatifTitle">What would my money be worth today?</h2></div>
+        </div>
+        <p class="muted" data-i18n="whatifCopy">I replay my automatic buy and sell reactions from your start date with real daily prices, fees and tax, and compare them with simply holding.</p>
+        <form id="whatifForm" class="whatif-form">
+          <label><span data-i18n="whatifAmount">Amount (EUR)</span><input id="whatifAmount" type="number" min="30" max="1000000" step="1" value="100" required /></label>
+          <label><span data-i18n="whatifStart">Start date</span><input id="whatifStart" type="date" required /></label>
+          <button class="button primary" id="whatifButton" type="submit" data-i18n="whatifRun">Calculate</button>
+        </form>
+        <div id="whatifResult" hidden>
+          <p class="muted" id="whatifPeriod"></p>
+          <div id="whatifGrid" class="backtest-grid"></div>
+          <h3 data-i18n="whatifReactions">My automatic reactions</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th data-i18n="whatifDate">Date</th><th data-i18n="pair">Pair</th><th data-i18n="whatifAction">Reaction</th><th data-i18n="whatifPrice">Price</th><th data-i18n="notional">Value</th><th data-i18n="result">Result</th></tr></thead>
+              <tbody id="whatifRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <section class="panel positions-panel">
         <div class="section-heading compact"><div><p class="section-kicker" data-i18n="exposure">Exposure</p><h2 data-i18n="openPositionsTitle">My open paper positions</h2></div></div>
         <div class="table-wrap">

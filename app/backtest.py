@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+import time
+from datetime import date
 from typing import Any
 
 import pandas as pd
@@ -24,12 +26,22 @@ class Backtester:
     the result already contains the exit costs.
     """
 
+    CACHE_SECONDS = 600
+
     def __init__(self, settings: Settings, market: MarketData):
         self.settings = settings
         self.market = market
+        self._cache: dict[int, tuple[float, Any]] = {}
 
-    def run(self, bars: int | None = None) -> dict[str, Any]:
-        selected_bars = min(1_440, bars or self.settings.backtest_bars)
+    def _load(self, selected_bars: int):
+        cached = self._cache.get(selected_bars)
+        if cached and time.monotonic() - cached[0] < self.CACHE_SECONDS:
+            return cached[1]
+        result = self._fetch(selected_bars)
+        self._cache[selected_bars] = (time.monotonic(), result)
+        return result
+
+    def _fetch(self, selected_bars: int):
         constraints = self.market.pair_constraints()
         frames: dict[str, pd.DataFrame] = {}
         failures: dict[str, str] = {}
@@ -44,7 +56,11 @@ class Backtester:
                 failures[pair] = str(exc)
         if not frames:
             raise MarketDataError("I found no pair available for the backtest.")
+        return frames, constraints, failures
 
+    def run(self, bars: int | None = None) -> dict[str, Any]:
+        selected_bars = min(1_440, bars or self.settings.backtest_bars)
+        frames, constraints, failures = self._load(selected_bars)
         timestamps = sorted(set().union(*(set(frame.index) for frame in frames.values())))
         strategy = self._simulate(frames, constraints, timestamps, apply_tax=True)
         pre_tax = self._simulate(frames, constraints, timestamps, apply_tax=False)
@@ -68,13 +84,50 @@ class Backtester:
             "benchmark": benchmark,
         }
 
+    def what_if(self, start: date, amount: float) -> dict[str, Any]:
+        """What my money would be worth today had the bot traded it since ``start``.
+
+        Channels are computed on the full history first, so the bot reacts from
+        the very first day with fully warmed-up 55/20-day channels. Positions
+        still open today are valued at the last close minus the exit costs.
+        """
+        frames, constraints, failures = self._load(1_440)
+        earliest = max(frame.index[self.settings.entry_window] for frame in frames.values())
+        start_ts = pd.Timestamp(start, tz="UTC")
+        if start_ts < earliest:
+            raise ValueError(f"EARLIEST:{earliest.date().isoformat()}")
+        sliced = {pair: frame.loc[frame.index >= start_ts] for pair, frame in frames.items()}
+        sliced = {pair: frame for pair, frame in sliced.items() if len(frame)}
+        if not sliced:
+            raise ValueError("I have no closed daily candle on or after the start date yet.")
+        timestamps = sorted(set().union(*(set(frame.index) for frame in sliced.values())))
+        strategy = self._simulate(sliced, constraints, timestamps, apply_tax=True, capital=amount)
+        benchmark = self._benchmark(sliced, timestamps, capital=amount)
+        return {
+            "status": "ok",
+            "amount": amount,
+            "pairs": sorted(sliced),
+            "failures": failures,
+            "earliest": earliest.isoformat(),
+            "from": pd.Timestamp(timestamps[0]).isoformat(),
+            "to": pd.Timestamp(timestamps[-1]).isoformat(),
+            "days": len(timestamps),
+            "fee_rate": self.settings.fee_rate,
+            "strategy": strategy,
+            "benchmark": benchmark,
+        }
+
     def _years(self, timestamps: list[pd.Timestamp]) -> float:
         return max(len(timestamps) / BARS_PER_YEAR[self.settings.candle_interval], 1e-9)
 
-    def _simulate(self, frames, constraints, timestamps, *, apply_tax: bool) -> dict[str, Any]:
+    def _simulate(
+        self, frames, constraints, timestamps, *, apply_tax: bool, capital: float | None = None
+    ) -> dict[str, Any]:
         s = self.settings
-        balance = s.starting_capital  # realized balance (cash + cost basis)
-        peak = s.starting_capital
+        capital = s.starting_capital if capital is None else capital
+        balance = capital  # realized balance (cash + cost basis)
+        peak = capital
+        journal: list[dict[str, Any]] = []
         fees = 0.0
         taxes = 0.0
         carryforward = 0.0
@@ -94,7 +147,7 @@ class Backtester:
         def cash() -> float:
             return balance - sum(p["units"] * p["entry"] for p in positions.values())
 
-        def sell(pair: str, close: float, timestamp: pd.Timestamp) -> None:
+        def sell(pair: str, close: float, timestamp: pd.Timestamp, *, still_open: bool = False) -> None:
             nonlocal balance, fees, trades, wins
             position = positions.pop(pair)
             price = close * (1 - s.slippage_rate)
@@ -108,6 +161,17 @@ class Backtester:
             held = (timestamp - position["opened"]).total_seconds() / 86_400
             if is_taxable(held, s.tax_holding_days):
                 year_pnls.append(net)
+            journal.append({
+                "action": "open" if still_open else "sell",
+                "pair": pair,
+                "date": pd.Timestamp(timestamp).isoformat(),
+                "price": round(price, 8),
+                "value": round(position["units"] * price - fee, 2),
+                "pnl": round(net, 2),
+                "pnl_pct": round(net / (position["units"] * position["entry"] + position["entry_fee"]) * 100, 2),
+                "held_days": round(held),
+                "taxable": is_taxable(held, s.tax_holding_days),
+            })
 
         def settle() -> None:
             nonlocal balance, taxes, carryforward
@@ -164,6 +228,13 @@ class Backtester:
                 balance -= fee
                 fees += fee
                 positions[pair] = {"units": units, "entry": price, "entry_fee": fee, "opened": timestamp}
+                journal.append({
+                    "action": "buy",
+                    "pair": pair,
+                    "date": pd.Timestamp(timestamp).isoformat(),
+                    "price": round(price, 8),
+                    "value": round(units * price + fee, 2),
+                })
 
             max_positions = max(max_positions, len(positions))
             invested_steps += int(bool(positions))
@@ -174,7 +245,7 @@ class Backtester:
                           "drawdown": round(drawdown(peak, value), 6)})
 
         for pair in list(positions):
-            sell(pair, prices[pair], timestamps[-1])
+            sell(pair, prices[pair], timestamps[-1], still_open=True)
         settle()
         final = balance
         if curve:
@@ -185,10 +256,11 @@ class Backtester:
             "label": STRATEGY.label,
             "color": STRATEGY.color,
             "final_equity": round(final, 2),
-            "total_return_pct": round((final / s.starting_capital - 1) * 100, 2),
-            "cagr_pct": round(((max(final, 1e-9) / s.starting_capital) ** (1 / years) - 1) * 100, 2),
+            "total_return_pct": round((final / capital - 1) * 100, 2),
+            "cagr_pct": round(((max(final, 1e-9) / capital) ** (1 / years) - 1) * 100, 2),
             "max_drawdown_pct": round(max_dd * 100, 2),
             "trades": trades,
+            "journal": journal,
             "win_rate_pct": round(wins / trades * 100, 1) if trades else 0.0,
             "fees_paid": round(fees, 2),
             "taxes_paid": round(taxes, 2),
@@ -197,11 +269,12 @@ class Backtester:
             "curve": _downsample(curve),
         }
 
-    def _benchmark(self, frames, timestamps) -> dict[str, Any]:
+    def _benchmark(self, frames, timestamps, *, capital: float | None = None) -> dict[str, Any]:
         s = self.settings
-        allocation = s.starting_capital / len(frames)
+        capital = s.starting_capital if capital is None else capital
+        allocation = capital / len(frames)
         holdings: dict[str, float] = {}
-        cash = s.starting_capital
+        cash = capital
         fees = 0.0
         for pair, frame in frames.items():
             entry = float(frame.iloc[0]["Close"]) * (1 + s.slippage_rate)
@@ -212,7 +285,7 @@ class Backtester:
             holdings[pair] = units
         closes = pd.DataFrame({pair: frame["Close"] for pair, frame in frames.items()}).reindex(timestamps).ffill()
         curve: list[dict[str, Any]] = []
-        peak = s.starting_capital
+        peak = capital
         max_dd = 0.0
         for timestamp, row in closes.iterrows():
             value = cash + sum(units * float(row[pair]) for pair, units in holdings.items() if not math.isnan(row[pair]))
@@ -231,7 +304,7 @@ class Backtester:
         taxes = 0.0
         if is_taxable(held, s.tax_holding_days):
             taxes = settle_year(
-                [final - s.starting_capital], loss_carryforward=0.0, rate=s.tax_rate, allowance=s.tax_free_limit
+                [final - capital], loss_carryforward=0.0, rate=s.tax_rate, allowance=s.tax_free_limit
             ).tax
             final -= taxes
         if curve:
@@ -242,8 +315,8 @@ class Backtester:
             "label": "Equal-weight hold",
             "color": "#c7ccd8",
             "final_equity": round(final, 2),
-            "total_return_pct": round((final / s.starting_capital - 1) * 100, 2),
-            "cagr_pct": round(((max(final, 1e-9) / s.starting_capital) ** (1 / years) - 1) * 100, 2),
+            "total_return_pct": round((final / capital - 1) * 100, 2),
+            "cagr_pct": round(((max(final, 1e-9) / capital) ** (1 / years) - 1) * 100, 2),
             "max_drawdown_pct": round(max_dd * 100, 2),
             "trades": len(frames),
             "win_rate_pct": None,
